@@ -1,0 +1,31 @@
+{
+  "clientId": "1580554439004004517",
+  "utauExePath": "C:\\Program Files\\Utau\\pake-utau.exe",
+  "processName": "pake-utau",
+  "activityType": "playing",
+  "prioritizeOverAgy": true,
+  "singingPrefix": "Singing ",
+  "mappingPrefix": "Mapping ",
+  "mappingIdleDetails": "Mapping on Utau",
+  "mappingIdleState": "Map Editor • utau.link",
+  "studioPrefix": "Studio: ",
+  "studioIdleDetails": "In Studio",
+  "studioIdleState": "K-STAGE Studio • utau.link",
+  "pollIntervalMs": 1500,
+  "fetchCoverArt": true,
+  "idleLargeImage": "https://utau.link/karaoke/icon.png",
+  "defaultLargeImage": "https://utau.link/karaoke/icon.png",
+  "largeImageText": "Utau • K-STAGE (utau.link)",
+  "idleDetails": "กำลังเลือกเพลง",
+  "idleState": "K-STAGE • utau.link",
+  "pausedPrefix": "⏸ Paused",
+  "autoCheckUpdates": true,
+  "updateRepo": "PaYadyo/Utau-RPD",
+  "showButtons": true,
+  "buttons": [
+    {
+      "label": "ร้องเพลงบน utau.link",
+      "url": "https://utau.link/karaoke"
+    }
+  ]
+}

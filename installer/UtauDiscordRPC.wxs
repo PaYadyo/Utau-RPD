@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="Utau Discord Rich Presence"
+    Manufacturer="Utau Discord RPC"
+    Version="!(bind.FileVersion.UtauDiscordRPCExe)"
+    UpgradeCode="B4F9E21A-7C3D-4E5B-9A82-1F6C3D0E5A91"
+    Scope="perUser"
+    Compressed="yes">
+
+    <SummaryInformation
+      Description="Ultra-low-RAM Native Discord Rich Presence for Utau (utau.link / pake-utau.exe)"
+      Manufacturer="Utau Discord RPC" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="UtauAppIcon.ico" SourceFile="..\assets\utau.ico" />
+    <Property Id="ARPPRODUCTICON" Value="UtauAppIcon.ico" />
+    <Property Id="ARPHELPLINK" Value="https://utau.link/karaoke" />
+    <Property Id="ARPNOMODIFY" Value="yes" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Utau Discord RPC" />
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="Utau Discord RPC" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="StartupFolder" />
+
+    <Feature Id="MainFeature" Title="Utau Discord Rich Presence" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="StartMenuShortcuts" />
+      <ComponentRef Id="AutoStartRegistry" />
+      <ComponentRef Id="CleanupLegacyStartup" />
+    </Feature>
+
+    <ComponentGroup Id="AppFiles">
+      <Component Id="MainExecutable" Directory="INSTALLFOLDER" Guid="2A11C4F0-8E12-49A1-B6E0-200000000001">
+        <RegistryValue Root="HKCU" Key="Software\UtauDiscordRPC" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+        <File Id="UtauDiscordRPCExe" Source="..\native\target\release\UtauDiscordRPC.exe" />
+        <File Id="ConfigJson" Source="..\config.json" />
+        <File Id="ReadmeMd" Source="..\README.md" />
+        <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+        <RemoveFolder Id="RemoveProgramsFolder" Directory="ProgramsFolder" On="uninstall" />
+      </Component>
+    </ComponentGroup>
+
+    <Component Id="StartMenuShortcuts" Directory="ApplicationProgramsFolder" Guid="2A11C4F0-8E12-49A1-B6E0-200000000005">
+      <Shortcut
+        Id="ShortcutTrayApp"
+        Name="Utau Discord RPC"
+        Description="Start Utau Discord Rich Presence in the background (System Tray)"
+        Target="[INSTALLFOLDER]UtauDiscordRPC.exe"
+        WorkingDirectory="INSTALLFOLDER"
+        Icon="UtauAppIcon.ico" />
+      <Shortcut
+        Id="ShortcutLaunchUtau"
+        Name="Utau + Discord RPC"
+        Description="Launch Utau together with Discord Rich Presence"
+        Target="[INSTALLFOLDER]UtauDiscordRPC.exe"
+        Arguments="--launch-utau"
+        WorkingDirectory="INSTALLFOLDER"
+        Icon="UtauAppIcon.ico" />
+      <RemoveFolder Id="RemoveApplicationProgramsFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
+      <RegistryValue Root="HKCU" Key="Software\UtauDiscordRPC" Name="ShortcutsInstalled" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Component Id="AutoStartRegistry" Directory="INSTALLFOLDER" Guid="2A11C4F0-8E12-49A1-B6E0-200000000006">
+      <RegistryValue
+        Root="HKCU"
+        Key="Software\Microsoft\Windows\CurrentVersion\Run"
+        Name="UtauDiscordRPC"
+        Type="string"
+        Value="&quot;[INSTALLFOLDER]UtauDiscordRPC.exe&quot;"
+        KeyPath="yes" />
+    </Component>
+
+    <Component Id="CleanupLegacyStartup" Directory="StartupFolder" Guid="2A11C4F0-8E12-49A1-B6E0-200000000007">
+      <RegistryValue Root="HKCU" Key="Software\UtauDiscordRPC" Name="LegacyStartupCleaned" Type="integer" Value="1" KeyPath="yes" />
+      <RemoveFile Id="RemoveOldStartupLnk" Name="UtauDiscordRPC.lnk" On="install" />
+    </Component>
+
+    <!-- Stop any running instance cleanly before upgrading or uninstalling -->
+    <CustomAction
+      Id="StopRunningApp"
+      FileRef="UtauDiscordRPCExe"
+      ExeCommand="--stop"
+      Execute="immediate"
+      Return="ignore" />
+
+    <!-- Launch background tray app automatically right after installation completes -->
+    <CustomAction
+      Id="LaunchAfterInstall"
+      FileRef="UtauDiscordRPCExe"
+      ExeCommand=""
+      Execute="immediate"
+      Return="asyncNoWait" />
+
+    <InstallExecuteSequence>
+      <Custom Action="StopRunningApp" Before="InstallValidate" Condition="Installed" />
+      <Custom Action="LaunchAfterInstall" After="InstallFinalize" Condition="NOT Installed AND NOT REMOVE" />
+    </InstallExecuteSequence>
+
+  </Package>
+</Wix>
