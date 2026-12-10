@@ -11,7 +11,8 @@ pub enum PageType {
     Mapping,
     Studio,
     StudioEditor,
-    Room,
+    MultiplayerLobby,
+    MultiplayerRoom,
     Browse,
 }
 
@@ -21,6 +22,7 @@ pub struct HistoryState {
     pub visit_ms: i64,
     pub page_type: PageType,
     pub map_id: Option<String>,
+    pub room_id: Option<String>,
     pub selected_map_id: Option<String>,
     pub tab: Option<String>,
 }
@@ -192,6 +194,7 @@ fn parse_utau_url(raw_url: &str, page_title: &str, visit_ms: i64) -> HistoryStat
                     visit_ms,
                     page_type: PageType::Play,
                     map_id: Some(id_part.to_string()),
+                    room_id: None,
                     selected_map_id: Some(id_part.to_string()),
                     tab,
                 };
@@ -199,7 +202,50 @@ fn parse_utau_url(raw_url: &str, page_title: &str, visit_ms: i64) -> HistoryStat
         }
     }
 
-    // 2) Editor: /karaoke/editor/<id> (with ?project= -> StudioEditor, without -> Mapping)
+    // 2) Multiplayer Room: /karaoke/multiplayer/rooms/<uuid>
+    if let Some(after_mp_room) = lower_path
+        .strip_prefix("/karaoke/multiplayer/rooms/")
+        .or_else(|| lower_path.strip_prefix("/multiplayer/rooms/"))
+    {
+        let room_part = after_mp_room.split('/').next().unwrap_or("");
+        if !room_part.is_empty() {
+            // Preserve original casing from pathname
+            let orig_room = pathname
+                .rsplit('/')
+                .find(|seg| !seg.is_empty())
+                .unwrap_or(room_part)
+                .to_string();
+            return HistoryState {
+                page_title: page_title.to_string(),
+                visit_ms,
+                page_type: PageType::MultiplayerRoom,
+                map_id: None,
+                room_id: Some(orig_room),
+                selected_map_id: get_query_param(query, "map"),
+                tab,
+            };
+        }
+    }
+
+    // 3) Multiplayer Lounge / Create Room: /karaoke/multiplayer or /karaoke/multiplayer/create
+    if lower_path == "/karaoke/multiplayer"
+        || lower_path.starts_with("/karaoke/multiplayer/")
+        || lower_path == "/multiplayer"
+        || lower_path.starts_with("/multiplayer/")
+    {
+        let is_create = lower_path.contains("/create");
+        return HistoryState {
+            page_title: page_title.to_string(),
+            visit_ms,
+            page_type: PageType::MultiplayerLobby,
+            map_id: None,
+            room_id: None,
+            selected_map_id: None,
+            tab: if is_create { Some("create".to_string()) } else { tab },
+        };
+    }
+
+    // 4) Editor: /karaoke/editor/<id> (with ?project= -> StudioEditor, without -> Mapping)
     if let Some(after_editor) = lower_path
         .strip_prefix("/karaoke/editor/")
         .or_else(|| lower_path.strip_prefix("/editor/"))
@@ -219,12 +265,13 @@ fn parse_utau_url(raw_url: &str, page_title: &str, visit_ms: i64) -> HistoryStat
                 PageType::Mapping
             },
             map_id: map_id.clone(),
+            room_id: None,
             selected_map_id: map_id,
             tab,
         };
     }
 
-    // 3) Studio: ?studio=1 or /studio or /karaoke/studio
+    // 5) Studio: ?studio=1 or /studio or /karaoke/studio
     if get_query_param(query, "studio").is_some()
         || lower_path == "/studio"
         || lower_path.starts_with("/studio/")
@@ -236,12 +283,13 @@ fn parse_utau_url(raw_url: &str, page_title: &str, visit_ms: i64) -> HistoryStat
             visit_ms,
             page_type: PageType::Studio,
             map_id: None,
+            room_id: None,
             selected_map_id: get_query_param(query, "map"),
             tab,
         };
     }
 
-    // 4) Create / Map management: ?create=1 or /karaoke/editor or /karaoke/create
+    // 6) Create / Map management: ?create=1 or /karaoke/editor or /karaoke/create
     if get_query_param(query, "create").is_some()
         || lower_path == "/karaoke/editor"
         || lower_path == "/karaoke/create"
@@ -252,25 +300,21 @@ fn parse_utau_url(raw_url: &str, page_title: &str, visit_ms: i64) -> HistoryStat
             visit_ms,
             page_type: PageType::Mapping,
             map_id: None,
+            room_id: None,
             selected_map_id: get_query_param(query, "map"),
             tab: get_query_param(query, "maps").or(tab),
         };
     }
 
-    // 5) Multiplayer rooms
-    let is_room = lower_path.contains("/room/") || lower_path.contains("/rooms/");
     let selected_map_id = get_query_param(query, "map")
         .filter(|v| v.chars().all(|c| c.is_ascii_digit()));
 
     HistoryState {
         page_title: page_title.to_string(),
         visit_ms,
-        page_type: if is_room {
-            PageType::Room
-        } else {
-            PageType::Browse
-        },
+        page_type: PageType::Browse,
         map_id: None,
+        room_id: None,
         selected_map_id,
         tab,
     }

@@ -1,8 +1,21 @@
-use crate::http::{https_get, https_head_ok, url_encode};
+use crate::http::{https_get, https_get_with_ua, https_head_ok, url_encode};
 use serde_json::Value;
 use std::collections::HashMap;
 
 const MAX_CACHE_ENTRIES: usize = 32;
+const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+#[derive(Debug, Clone)]
+pub struct MultiplayerRoomInfo {
+    pub room_id: String,
+    pub name: String,
+    pub has_password: bool,
+    pub player_count: u32,
+    pub max_slots: Option<u32>,
+    pub status: String,
+    pub map_title: Option<String>,
+    pub map_artist: Option<String>,
+}
 
 #[derive(Debug, Clone)]
 pub struct MapInfo {
@@ -23,6 +36,9 @@ pub struct MetadataCache {
     tracks: HashMap<String, TrackInfo>,
     duration_by_map: HashMap<String, u32>,
     duration_by_title: HashMap<String, u32>,
+    last_room_poll_ms: i64,
+    cached_room_id: String,
+    cached_room: Option<MultiplayerRoomInfo>,
 }
 
 impl MetadataCache {
@@ -32,7 +48,93 @@ impl MetadataCache {
             tracks: HashMap::new(),
             duration_by_map: HashMap::new(),
             duration_by_title: HashMap::new(),
+            last_room_poll_ms: 0,
+            cached_room_id: String::new(),
+            cached_room: None,
         }
+    }
+
+    pub fn fetch_multiplayer_room(&mut self, room_id: &str) -> Option<MultiplayerRoomInfo> {
+        let now = crate::config::now_ms();
+        if self.cached_room_id == room_id && now - self.last_room_poll_ms < 8000 {
+            return self.cached_room.clone();
+        }
+
+        let body = https_get_with_ua(
+            "utau.link",
+            "/api/karaoke/multiplayer/rooms",
+            256 * 1024,
+            BROWSER_UA,
+        );
+        self.last_room_poll_ms = now;
+        self.cached_room_id = room_id.to_string();
+
+        let Some(body) = body else {
+            return self.cached_room.clone();
+        };
+        let Ok(val) = serde_json::from_str::<Value>(&body) else {
+            return self.cached_room.clone();
+        };
+        let Some(rooms) = val.get("rooms").and_then(|v| v.as_array()) else {
+            return self.cached_room.clone();
+        };
+
+        let mut matched = None;
+        for rm in rooms {
+            let rid = rm.get("roomId").and_then(|v| v.as_str()).unwrap_or("");
+            if rid.eq_ignore_ascii_case(room_id) {
+                let name = rm
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Multiplayer Room")
+                    .trim()
+                    .to_string();
+                let has_password = rm
+                    .get("hasPassword")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let player_count = rm
+                    .get("playerCount")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(1) as u32;
+                let max_slots = rm
+                    .get("maxSlots")
+                    .and_then(|v| v.as_u64())
+                    .filter(|&n| n > 0)
+                    .map(|n| n as u32);
+                let status = rm
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("open")
+                    .to_string();
+                let map_title = rm
+                    .pointer("/currentMap/title")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let map_artist = rm
+                    .pointer("/currentMap/artist")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+
+                matched = Some(MultiplayerRoomInfo {
+                    room_id: rid.to_string(),
+                    name,
+                    has_password,
+                    player_count,
+                    max_slots,
+                    status,
+                    map_title,
+                    map_artist,
+                });
+                break;
+            }
+        }
+
+        self.cached_room = matched.clone();
+        crate::monitor::trim_working_set();
+        matched
     }
 
     pub fn record_duration(&mut self, map_id: Option<&str>, title: &str, duration_sec: u32) {

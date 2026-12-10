@@ -117,8 +117,12 @@ pub fn https_head_ok(url: &str) -> bool {
 
 /// Ultra-lightweight HTTPS GET using Windows built-in WinHTTP (zero TLS crate RAM overhead)
 pub fn https_get(host: &str, path: &str, max_bytes: usize) -> Option<String> {
+    https_get_with_ua(host, path, max_bytes, "utau-discord-rpc/2.2")
+}
+
+pub fn https_get_with_ua(host: &str, path: &str, max_bytes: usize, user_agent: &str) -> Option<String> {
     unsafe {
-        let ua = to_wide("utau-discord-rpc/2.1");
+        let ua = to_wide(user_agent);
         let h_session = WinHttpOpen(
             PCWSTR(ua.as_ptr()),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,

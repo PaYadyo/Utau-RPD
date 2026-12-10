@@ -1,6 +1,6 @@
 {
   "name": "utau-discord-rpc",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Discord Rich Presence for Utau (C:\\Program Files\\Utau\\pake-utau.exe / utau.link)",
   "main": "src/index.js",
   "scripts": {

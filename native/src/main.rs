@@ -642,6 +642,199 @@ fn build_workspace_activity(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn build_multiplayer_room_activity(
+    room_id: &str,
+    room_info: Option<&metadata::MultiplayerRoomInfo>,
+    media: Option<&MediaInfo>,
+    visit_ms: i64,
+    cfg: &AppConfig,
+    meta: &mut MetadataCache,
+) -> BuiltActivity {
+    let icon = if !cfg.idle_large_image.is_empty() {
+        cfg.idle_large_image.as_str()
+    } else {
+        "https://utau.link/karaoke/icon.png"
+    };
+    let room_url = format!("https://utau.link/karaoke/multiplayer/rooms/{room_id}");
+
+    let (room_name, has_password, player_count, max_slots, status, map_title, map_artist) =
+        if let Some(rm) = room_info {
+            (
+                rm.name.clone(),
+                rm.has_password,
+                rm.player_count,
+                rm.max_slots,
+                rm.status.clone(),
+                rm.map_title.clone(),
+                rm.map_artist.clone(),
+            )
+        } else {
+            (
+                "Multiplayer Room".to_string(),
+                false,
+                1,
+                None,
+                "open".to_string(),
+                None,
+                None,
+            )
+        };
+
+    let smtc_song = media
+        .filter(|m| !is_smtc_browsing_placeholder(m) && (m.status == "Playing" || m.status == "Paused"));
+    let is_singing = status.eq_ignore_ascii_case("playing")
+        || smtc_song.is_some_and(|m| m.status == "Playing");
+
+    let song_title = map_title.clone().or_else(|| {
+        smtc_song.map(|m| {
+            let t = clean_song_title(&m.title);
+            if t.is_empty() { m.title.clone() } else { t }
+        })
+    });
+    let song_artist = map_artist.clone().or_else(|| {
+        smtc_song
+            .map(|m| m.artist.clone())
+            .filter(|a| !a.is_empty())
+    });
+
+    let players_label = match max_slots {
+        Some(max) => format!("{player_count}/{max} players"),
+        None => {
+            if player_count == 1 {
+                "1 player".to_string()
+            } else {
+                format!("{player_count} players")
+            }
+        }
+    };
+
+    let lock_prefix = if has_password { "🔒 Password • " } else { "" };
+
+    let details_raw = if is_singing {
+        if let Some(t) = &song_title {
+            format!("{}{}", cfg.singing_prefix, t)
+        } else {
+            format!("Multiplayer: {room_name}")
+        }
+    } else {
+        format!("Multiplayer: {room_name}")
+    };
+
+    let state_raw = if is_singing {
+        if let Some(art) = &song_artist {
+            format!("{lock_prefix}{players_label} • {art}")
+        } else {
+            format!("{lock_prefix}{players_label} • {room_name}")
+        }
+    } else if let Some(t) = &song_title {
+        format!("{lock_prefix}{players_label} • {t}")
+    } else {
+        format!("{lock_prefix}Multiplayer • {players_label}")
+    };
+
+    let details = format_discord_text(&details_raw, "Multiplayer");
+    let state = format_discord_text(&state_raw, "Multiplayer");
+
+    let track_info = if cfg.fetch_cover_art {
+        if let Some(t) = &song_title {
+            meta.lookup_track_info(t, song_artist.as_deref().unwrap_or(""))
+        } else {
+            Default::default()
+        }
+    } else {
+        Default::default()
+    };
+
+    let large_image = track_info.cover_url.as_deref().unwrap_or(icon);
+    let large_text_raw = if let Some(t) = &song_title {
+        if let Some(art) = &song_artist {
+            format!("{room_name} | {t} — {art}")
+        } else {
+            format!("{room_name} | {t}")
+        }
+    } else {
+        format!("{room_name} • Utau Multiplayer")
+    };
+
+    let mut assets = json!({
+        "large_image": large_image,
+        "large_text": format_discord_text(&large_text_raw, "Utau Multiplayer")
+    });
+    if large_image != icon {
+        assets["small_image"] = json!(icon);
+        assets["small_text"] = json!(format_discord_text(&cfg.large_image_text, "Utau"));
+    }
+
+    let now = now_ms();
+    let mut start_sec = visit_ms / 1000;
+    let mut end_sec: Option<i64> = None;
+    if is_singing {
+        if let Some(m) = smtc_song {
+            if m.status == "Playing" && m.duration_sec > 0.0 {
+                let updated = if m.last_updated_ms > 0 { m.last_updated_ms } else { now };
+                let elapsed = ((now - updated) as f64 / 1000.0).max(0.0);
+                let cur_pos = (m.position_sec + elapsed).clamp(0.0, m.duration_sec);
+                start_sec = (now - (cur_pos * 1000.0) as i64) / 1000;
+                end_sec = Some(start_sec + m.duration_sec.round() as i64);
+            }
+        }
+    }
+
+    let mut activity = json!({
+        "type": cfg.activity_type_num(),
+        "details": details,
+        "state": state,
+        "assets": assets,
+        "instance": false
+    });
+
+    if let Some(e) = end_sec {
+        activity["timestamps"] = json!({ "start": start_sec, "end": e });
+    } else {
+        activity["timestamps"] = json!({ "start": start_sec });
+    }
+
+    if let Some(max) = max_slots {
+        activity["party"] = json!({
+            "id": format!("utau-room-{room_id}"),
+            "size": [player_count.max(1), max.max(player_count.max(1))]
+        });
+    }
+
+    let show_join = cfg.show_buttons && !(has_password && cfg.hide_join_button_for_password_rooms);
+    if show_join {
+        let join_label = if has_password {
+            "Join Room (🔒 Password)"
+        } else {
+            "Join Room"
+        };
+        activity["buttons"] = json!([{
+            "label": join_label,
+            "url": room_url
+        }]);
+    }
+
+    let start_bucket = start_sec / 3;
+    let end_bucket = end_sec.map(|e| e / 3);
+    let signature = format!(
+        "mp|{}|{}|{}|{}|{}|{}|{:?}|{}|{:?}",
+        room_id, details, state, large_image, has_password, player_count, max_slots, start_bucket, end_bucket
+    );
+    let summary = format!(
+        "👥 {} | {} ({})",
+        details,
+        state,
+        if has_password { "Locked" } else { "Public" }
+    );
+
+    BuiltActivity {
+        payload: activity,
+        signature,
+        summary,
+    }
+}
+
 fn build_idle_activity(proc_start_ms: i64, cfg: &AppConfig) -> BuiltActivity {
     let details = format_discord_text(&cfg.idle_details, "กำลังเลือกเพลง");
     let state = format_discord_text(&cfg.idle_state, "K-STAGE • utau.link");
@@ -783,6 +976,45 @@ fn run_rpc_loop(stop_flag: Arc<AtomicBool>) {
             .is_some_and(|h| h.visit_ms >= proc_info.start_ms - 15_000);
 
         let built = if hist_current
+            && hist.as_ref().is_some_and(|h| h.page_type == PageType::MultiplayerRoom && h.room_id.is_some())
+        {
+            let h = hist.as_ref().unwrap();
+            let room_id = h.room_id.as_deref().unwrap();
+            let room_info = meta.fetch_multiplayer_room(room_id);
+            build_multiplayer_room_activity(
+                room_id,
+                room_info.as_ref(),
+                media.as_ref(),
+                h.visit_ms,
+                &cfg,
+                &mut meta,
+            )
+        } else if hist_current
+            && hist.as_ref().is_some_and(|h| h.page_type == PageType::MultiplayerLobby)
+        {
+            let h = hist.as_ref().unwrap();
+            let icon = if !cfg.idle_large_image.is_empty() {
+                cfg.idle_large_image.as_str()
+            } else {
+                "https://utau.link/karaoke/icon.png"
+            };
+            let details = if h.tab.as_deref() == Some("create") {
+                "Creating Multiplayer Room"
+            } else {
+                "Multiplayer Lounge"
+            };
+            build_workspace_activity(
+                details,
+                "Browsing rooms • utau.link",
+                h.visit_ms,
+                icon,
+                &cfg.large_image_text,
+                Some("https://utau.link/karaoke/multiplayer"),
+                "Open Multiplayer",
+                &cfg,
+                "👥",
+            )
+        } else if hist_current
             && hist.as_ref().is_some_and(|h| h.page_type == PageType::Mapping)
         {
             let h = hist.as_ref().unwrap();

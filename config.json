@@ -21,6 +21,7 @@
   "pausedPrefix": "⏸ Paused",
   "autoCheckUpdates": true,
   "updateRepo": "PaYadyo/Utau-RPD",
+  "hideJoinButtonForPasswordRooms": false,
   "showButtons": true,
   "buttons": [
     {

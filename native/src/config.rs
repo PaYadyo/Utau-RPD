@@ -60,6 +60,8 @@ pub struct AppConfig {
     pub auto_check_updates: bool,
     #[serde(default = "default_update_repo")]
     pub update_repo: String,
+    #[serde(default)]
+    pub hide_join_button_for_password_rooms: bool,
     #[serde(default = "default_true")]
     pub show_buttons: bool,
     #[serde(default = "default_buttons")]
@@ -155,6 +157,7 @@ impl Default for AppConfig {
             paused_prefix: default_paused_prefix(),
             auto_check_updates: true,
             update_repo: default_update_repo(),
+            hide_join_button_for_password_rooms: false,
             show_buttons: true,
             buttons: default_buttons(),
         }
