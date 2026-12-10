@@ -1,6 +1,6 @@
 [package]
 name = "utau-discord-rpc"
-version = "2.2.0"
+version = "2.3.0"
 edition = "2021"
 description = "Ultra-low-RAM native Discord Rich Presence for Utau (utau.link)"
 

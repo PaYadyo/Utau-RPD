@@ -278,13 +278,16 @@ fn parse_utau_url(raw_url: &str, page_title: &str, visit_ms: i64) -> HistoryStat
         || lower_path == "/karaoke/studio"
         || lower_path.starts_with("/karaoke/studio/")
     {
+        let song_id = get_query_param(query, "song")
+            .or_else(|| get_query_param(query, "map"))
+            .filter(|v| v.chars().all(|c| c.is_ascii_digit()));
         return HistoryState {
             page_title: page_title.to_string(),
             visit_ms,
             page_type: PageType::Studio,
-            map_id: None,
+            map_id: song_id.clone(),
             room_id: None,
-            selected_map_id: get_query_param(query, "map"),
+            selected_map_id: song_id,
             tab,
         };
     }

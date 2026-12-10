@@ -7,7 +7,6 @@ const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 
 #[derive(Debug, Clone)]
 pub struct MultiplayerRoomInfo {
-    pub room_id: String,
     pub name: String,
     pub has_password: bool,
     pub player_count: u32,
@@ -15,14 +14,31 @@ pub struct MultiplayerRoomInfo {
     pub status: String,
     pub map_title: Option<String>,
     pub map_artist: Option<String>,
+    pub map_bg_url: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct MapInfo {
     pub title: String,
     pub artist: String,
+    pub duration_sec: u32,
+    pub cover_url: Option<String>,
     pub og_image: Option<String>,
     pub map_url: String,
+}
+
+fn to_absolute_utau_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with("https://") {
+        return Some(trimmed.to_string());
+    }
+    if trimmed.starts_with('/') {
+        return Some(format!("https://utau.link{trimmed}"));
+    }
+    None
 }
 
 #[derive(Debug, Clone, Default)]
@@ -117,9 +133,13 @@ impl MetadataCache {
                     .and_then(|v| v.as_str())
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty());
+                let map_bg_url = rm
+                    .pointer("/currentMap/bgUrl")
+                    .or_else(|| rm.pointer("/currentMap/coverUrl"))
+                    .and_then(|v| v.as_str())
+                    .and_then(to_absolute_utau_url);
 
                 matched = Some(MultiplayerRoomInfo {
-                    room_id: rid.to_string(),
                     name,
                     has_password,
                     player_count,
@@ -127,6 +147,7 @@ impl MetadataCache {
                     status,
                     map_title,
                     map_artist,
+                    map_bg_url,
                 });
                 break;
             }
@@ -171,6 +192,60 @@ impl MetadataCache {
             return Some(cached.clone());
         }
 
+        // Primary: fetch official utau.link map JSON (exact title, artist, durationMs, and direct song thumbnail!)
+        let api_path = format!("/api/karaoke/maps/{}", url_encode(map_id));
+        if let Some(body) = https_get_with_ua("utau.link", &api_path, 128 * 1024, BROWSER_UA) {
+            if let Ok(val) = serde_json::from_str::<Value>(&body) {
+                let title = val
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                if let Some(title) = title {
+                    let artist = val
+                        .get("artist")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "Utau (utau.link)".to_string());
+                    let duration_sec = val
+                        .get("durationMs")
+                        .and_then(|v| v.as_u64())
+                        .map(|ms| (ms / 1000) as u32)
+                        .unwrap_or(0);
+                    let cover_url = val
+                        .get("coverUrl")
+                        .or_else(|| val.get("backgroundUrl"))
+                        .and_then(|v| v.as_str())
+                        .and_then(to_absolute_utau_url)
+                        .or_else(|| {
+                            let direct = format!("https://utau.link/api/karaoke/maps/{map_id}/assets/background.jpg");
+                            if https_head_ok(&direct) { Some(direct) } else { None }
+                        });
+                    let slug = val
+                        .get("slug")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(map_id);
+                    let info = MapInfo {
+                        title,
+                        artist,
+                        duration_sec,
+                        cover_url,
+                        og_image: Some(format!("https://utau.link/og/karaoke-map/{map_id}.png")),
+                        map_url: format!("https://utau.link/maps/{slug}"),
+                    };
+                    if self.maps.len() >= MAX_CACHE_ENTRIES {
+                        self.maps.clear();
+                    }
+                    self.maps.insert(map_id.to_string(), info.clone());
+                    crate::monitor::trim_working_set();
+                    return Some(info);
+                }
+            }
+        }
+
+        // Fallback: HTML page OG metadata
         let path = format!("/karaoke/maps/{}", url_encode(map_id));
         let html = https_get("utau.link", &path, 65536)?;
 
@@ -216,6 +291,13 @@ impl MetadataCache {
             })
             .unwrap_or_else(|| format!("Map #{map_id}"));
 
+        let direct_bg = format!("https://utau.link/api/karaoke/maps/{map_id}/assets/background.jpg");
+        let cover_url = if https_head_ok(&direct_bg) {
+            Some(direct_bg)
+        } else {
+            None
+        };
+
         let info = MapInfo {
             title,
             artist: if artist.is_empty() {
@@ -223,6 +305,8 @@ impl MetadataCache {
             } else {
                 artist
             },
+            duration_sec: 0,
+            cover_url,
             og_image,
             map_url: og_url,
         };

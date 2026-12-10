@@ -46,7 +46,7 @@ pake https://utau.link/ --name utau --install
   - **Mapping (`Mapping <Title>` / `Mapping on Utau`)** — Detects the Map Editor (`/karaoke/editor/<id>`) and map creation pages with song metadata, artwork, and elapsed time.
   - **Studio (`Studio: <Title>` / `In Studio`)** — Detects K-STAGE Studio (`?studio=1`, Covers tab, and `?project=...` recording/mixing sessions) with verified cover artwork fallback (filters out dead 404 thumbnails).
   - **Song Selection (Idle)** — Displays browsing status with the official `utau.link` icon.
-- **Automatic Cover Art Lookup** — Multi-source artwork resolution (`iTunes → Deezer → VocaDB → utau.link OG → utau.link icon`) with HTTP `HEAD` validation so broken images never appear.
+- **Direct Utau Song Thumbnails** — Pulls the exact official song thumbnail directly from `utau.link` (`/api/karaoke/maps/<id>/assets/background.jpg`) for Singing, Multiplayer, Mapping, and Studio, with automatic fallback (`iTunes → Deezer → VocaDB → utau.link icon`) and HTTP `HEAD` validation so broken images never appear.
 - **Online Auto-Update** — Automatically checks [GitHub Releases](https://github.com/PaYadyo/Utau-RPD/releases/latest) at startup and every 6 hours (or manually via Tray → **Check for Updates**), downloading and installing the updated `.msi` in one click.
 - **Auto-Start on Windows Login** — Registers a clean per-user startup entry (`HKCU\...\Run`) that is automatically removed on uninstall.
 - **Priority Over Antigravity RPC (`agy-discord-rpc`)** — Optional automatic yield so Utau stays on top while open and resumes AGY RPC when closed.

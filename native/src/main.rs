@@ -428,6 +428,7 @@ fn build_song_activity(
     duration_sec: f64,
     last_updated_ms: i64,
     play_start_ms: i64,
+    primary_image: Option<&str>,
     fallback_image: Option<&str>,
     song_url: Option<&str>,
     cfg: &AppConfig,
@@ -440,7 +441,9 @@ fn build_song_activity(
         artist_raw.trim()
     };
 
-    let track_info = if cfg.fetch_cover_art {
+    // Only call external cover-art APIs if we don't already have Utau's direct thumbnail or duration
+    let need_external = cfg.fetch_cover_art && (primary_image.is_none() || duration_sec <= 0.0);
+    let track_info = if need_external {
         meta.lookup_track_info(raw_title, artist_raw)
     } else {
         Default::default()
@@ -452,9 +455,8 @@ fn build_song_activity(
         track_info.duration_sec as f64
     };
 
-    let large_image = track_info
-        .cover_url
-        .as_deref()
+    let large_image = primary_image
+        .or(track_info.cover_url.as_deref())
         .or(fallback_image)
         .unwrap_or_else(|| {
             if cfg.default_large_image.is_empty() {
@@ -658,7 +660,7 @@ fn build_multiplayer_room_activity(
     };
     let room_url = format!("https://utau.link/karaoke/multiplayer/rooms/{room_id}");
 
-    let (room_name, has_password, player_count, max_slots, status, map_title, map_artist) =
+    let (room_name, has_password, player_count, max_slots, status, map_title, map_artist, map_bg_url) =
         if let Some(rm) = room_info {
             (
                 rm.name.clone(),
@@ -668,6 +670,7 @@ fn build_multiplayer_room_activity(
                 rm.status.clone(),
                 rm.map_title.clone(),
                 rm.map_artist.clone(),
+                rm.map_bg_url.clone(),
             )
         } else {
             (
@@ -676,6 +679,7 @@ fn build_multiplayer_room_activity(
                 1,
                 None,
                 "open".to_string(),
+                None,
                 None,
                 None,
             )
@@ -736,7 +740,7 @@ fn build_multiplayer_room_activity(
     let details = format_discord_text(&details_raw, "Multiplayer");
     let state = format_discord_text(&state_raw, "Multiplayer");
 
-    let track_info = if cfg.fetch_cover_art {
+    let track_info = if map_bg_url.is_none() && cfg.fetch_cover_art {
         if let Some(t) = &song_title {
             meta.lookup_track_info(t, song_artist.as_deref().unwrap_or(""))
         } else {
@@ -746,7 +750,10 @@ fn build_multiplayer_room_activity(
         Default::default()
     };
 
-    let large_image = track_info.cover_url.as_deref().unwrap_or(icon);
+    let large_image = map_bg_url
+        .as_deref()
+        .or(track_info.cover_url.as_deref())
+        .unwrap_or(icon);
     let large_text_raw = if let Some(t) = &song_title {
         if let Some(art) = &song_artist {
             format!("{room_name} | {t} — {art}")
@@ -1033,14 +1040,14 @@ fn run_rpc_loop(stop_flag: Arc<AtomicBool>) {
                     .as_ref()
                     .map(|mi| mi.artist.clone())
                     .unwrap_or_else(|| "Map Editor • utau.link".to_string());
-                let track = if cfg.fetch_cover_art && map_info.is_some() {
+                let utau_thumb = map_info.as_ref().and_then(|mi| mi.cover_url.as_deref());
+                let track = if utau_thumb.is_none() && cfg.fetch_cover_art && map_info.is_some() {
                     meta.lookup_track_info(&song_title, &artist)
                 } else {
                     Default::default()
                 };
-                let large_img = track
-                    .cover_url
-                    .as_deref()
+                let large_img = utau_thumb
+                    .or(track.cover_url.as_deref())
                     .or_else(|| map_info.as_ref().and_then(|mi| mi.og_image.as_deref()))
                     .unwrap_or(icon);
                 let map_url = map_info.as_ref().map(|mi| mi.map_url.as_str());
@@ -1094,14 +1101,14 @@ fn run_rpc_loop(stop_flag: Arc<AtomicBool>) {
                     .as_ref()
                     .map(|mi| mi.artist.clone())
                     .unwrap_or_else(|| "K-STAGE Studio".to_string());
-                let track = if cfg.fetch_cover_art && map_info.is_some() {
+                let utau_thumb = map_info.as_ref().and_then(|mi| mi.cover_url.as_deref());
+                let track = if utau_thumb.is_none() && cfg.fetch_cover_art && map_info.is_some() {
                     meta.lookup_track_info(&song_title, &artist)
                 } else {
                     Default::default()
                 };
-                let large_img = track
-                    .cover_url
-                    .as_deref()
+                let large_img = utau_thumb
+                    .or(track.cover_url.as_deref())
                     .or_else(|| map_info.as_ref().and_then(|mi| mi.og_image.as_deref()))
                     .unwrap_or(icon);
                 let map_url = map_info.as_ref().map(|mi| mi.map_url.as_str());
@@ -1141,7 +1148,40 @@ fn run_rpc_loop(stop_flag: Arc<AtomicBool>) {
             } else {
                 "https://utau.link/karaoke/icon.png"
             };
-            if let Some(m) = media
+            if let Some(song_id) = h.map_id.as_deref() {
+                let map_info = meta.fetch_map_info(song_id);
+                let song_title = map_info
+                    .as_ref()
+                    .map(|mi| mi.title.clone())
+                    .unwrap_or_else(|| format!("Song #{song_id}"));
+                let artist = map_info
+                    .as_ref()
+                    .map(|mi| mi.artist.clone())
+                    .unwrap_or_else(|| "K-STAGE Studio".to_string());
+                let utau_thumb = map_info.as_ref().and_then(|mi| mi.cover_url.as_deref());
+                let track = if utau_thumb.is_none() && cfg.fetch_cover_art {
+                    meta.lookup_track_info(&song_title, &artist)
+                } else {
+                    Default::default()
+                };
+                let large_img = utau_thumb
+                    .or(track.cover_url.as_deref())
+                    .or_else(|| map_info.as_ref().and_then(|mi| mi.og_image.as_deref()))
+                    .unwrap_or(icon);
+                let details = format!("{}{}", cfg.studio_prefix, song_title);
+                let state_str = format!("Studio • {artist}");
+                build_workspace_activity(
+                    &details,
+                    &state_str,
+                    h.visit_ms,
+                    large_img,
+                    &format!("{song_title} — {artist}"),
+                    map_info.as_ref().map(|mi| mi.map_url.as_str()),
+                    "ดูเพลงบน utau.link",
+                    &cfg,
+                    "🎙️",
+                )
+            } else if let Some(m) = media
                 .as_ref()
                 .filter(|m| !is_smtc_browsing_placeholder(m) && m.status == "Playing")
             {
@@ -1236,11 +1276,13 @@ fn run_rpc_loop(stop_flag: Arc<AtomicBool>) {
                     && smtc_matches_title(m, &raw_title)
             });
 
+            let primary_img = map_info.as_ref().and_then(|mi| mi.cover_url.as_deref());
             let fallback_img = map_info.as_ref().and_then(|mi| mi.og_image.as_deref());
             let song_url = map_info
                 .as_ref()
                 .map(|mi| mi.map_url.clone())
                 .unwrap_or_else(|| format!("https://utau.link/maps/{map_id}"));
+            let api_dur = map_info.as_ref().map(|mi| mi.duration_sec as f64).unwrap_or(0.0);
 
             if let Some(m) = smtc_matches.filter(|m| m.duration_sec > 0.0) {
                 build_song_activity(
@@ -1251,13 +1293,18 @@ fn run_rpc_loop(stop_flag: Arc<AtomicBool>) {
                     m.duration_sec,
                     m.last_updated_ms,
                     h.visit_ms,
+                    primary_img,
                     fallback_img,
                     Some(&song_url),
                     &cfg,
                     &mut meta,
                 )
             } else {
-                let cached_dur = meta.get_cached_duration(Some(map_id), &raw_title) as f64;
+                let cached_dur = if api_dur > 0.0 {
+                    api_dur
+                } else {
+                    meta.get_cached_duration(Some(map_id), &raw_title) as f64
+                };
                 build_song_activity(
                     &raw_title,
                     &artist_raw,
@@ -1266,6 +1313,7 @@ fn run_rpc_loop(stop_flag: Arc<AtomicBool>) {
                     cached_dur,
                     0,
                     h.visit_ms,
+                    primary_img,
                     fallback_img,
                     Some(&song_url),
                     &cfg,
@@ -1287,6 +1335,7 @@ fn run_rpc_loop(stop_flag: Arc<AtomicBool>) {
                 m.duration_sec,
                 m.last_updated_ms,
                 proc_info.start_ms,
+                None,
                 None,
                 None,
                 &cfg,
